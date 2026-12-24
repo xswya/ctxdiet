@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ctxdiet"
+version = "0.1.0"
+description = "Audit how much context your coding-agent config eats before you type anything"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "xswya" }]
+keywords = ["claude-code", "codex", "cursor", "gemini", "context", "tokens", "cli"]
+
+[project.scripts]
+ctxdiet = "ctxdiet.cli:main"
+
+[tool.setuptools]
+packages = ["ctxdiet"]
