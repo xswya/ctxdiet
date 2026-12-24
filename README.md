@@ -1,48 +1,54 @@
+<div align="center">
+
 # ctxdiet
 
-[English](README.md) | [中文](README.zh-CN.md)
+**你还没打字，agent 的上下文已经被你的配置吃掉多少？**
 
 How much of your agent's context is already gone before you type anything?
 
-Every coding agent loads your instruction files, rules, skill descriptions
-and MCP config into context at the start of every session. It adds up
-quietly: one heavy user measured roughly 43k tokens of fixed overhead per
-message (their setup, your mileage will vary). Most people have no idea
-what their number is, because the files are scattered across four
-different tools' config formats.
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Zero dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](pyproject.toml)
+[![Stars](https://img.shields.io/github/stars/xswya/ctxdiet?style=social)](https://github.com/xswya/ctxdiet)
 
-ctxdiet is a small, zero-dependency CLI that scans the config surface of
-Claude Code, Codex, Cursor and Gemini CLI, estimates the resident token
-cost of each file, and tells you the total per agent. It can also act as
-a CI gate so your CLAUDE.md doesn't grow back.
+[中文](#中文) · [English](#english) · [中文独立版](README.zh-CN.md)
 
-## Quick start
+<img src="demo-report.svg" alt="ctxdiet report card" width="640">
+
+</div>
+
+---
+
+## 中文
+
+每个编程 agent 在每次会话开始时，都会把指令文件、规则、技能描述和 MCP 配置加载进上下文。这笔开销涨得很安静：有重度用户实测每条消息固定开销约 43k token（那是他的配置，因人而异）。大多数人不知道自己的数字是多少，因为这些文件散落在四个工具各自的配置格式里。
+
+ctxdiet 是一个零依赖的小 CLI，扫描 **Claude Code、Codex、Cursor、Gemini CLI** 的配置面，估算每个文件的常驻 token 开销，给出每个 agent 的总量。也可以当 CI 门禁，防止 CLAUDE.md 悄悄长回去。
+
+### 快速开始
 
 ```bash
-# pipx (once published) / from git
+# pipx / pip 从 git 安装
 pipx install git+https://github.com/xswya/ctxdiet
 
-# or pip
-pip install git+https://github.com/xswya/ctxdiet
-
-# or no install at all — it's a single stdlib-only package
+# 或免安装——纯标准库单包
 git clone https://github.com/xswya/ctxdiet
 cd ctxdiet && python -m ctxdiet /path/to/your/project
 ```
 
-Then, in any project:
+在任意项目里：
 
 ```bash
-ctxdiet                 # scan current directory + global config in ~
-ctxdiet --no-home       # project files only
-ctxdiet --budget 8000   # exit 1 if any agent is over 8k resident tokens
-ctxdiet --json          # machine-readable output
-ctxdiet --svg report.svg
+ctxdiet                 # 扫当前目录 + ~ 下的全局配置
+ctxdiet --no-home       # 只扫项目文件
+ctxdiet --budget 8000   # 任一 agent 常驻超 8k token 时退出码 1
+ctxdiet --json          # 机器可读输出
+ctxdiet --svg report.svg  # 生成可分享的报告卡
 ```
 
-## Example output
+### 示例输出
 
-Real output against a small demo project:
+对一个小型 demo 项目的真实输出：
 
 ```
 ctxdiet — resident context audit (estimates, not exact counts)
@@ -58,14 +64,6 @@ ctxdiet — resident context audit (estimates, not exact counts)
       23    0.0%  .claude/skills/deploy/SKILL.md  [skill; Claude Code]
                     name+description only; body loads on demand
                     body ~630 tokens, loaded on demand (not counted)
-      20    0.0%  .claude/skills/release-notes/SKILL.md  [skill; Claude Code]
-                    name+description only; body loads on demand
-                    body ~630 tokens, loaded on demand (not counted)
-      19    0.0%  .claude/skills/db-migrate/SKILL.md  [skill; Claude Code]
-                    name+description only; body loads on demand
-                    body ~630 tokens, loaded on demand (not counted)
-      10    0.0%  ~/.gemini/settings.json  [mcp; Gemini CLI]
-                    1 MCP server(s); config text only, tool schemas not counted (lower bound)
 
 Resident total per agent (window 200,000):
   Claude Code  ~  1,193 tokens  (0.6% of window)
@@ -74,72 +72,98 @@ Resident total per agent (window 200,000):
   Gemini CLI   ~     10 tokens  (0.0% of window)
 
 Duplicated paragraphs:
-  ~33 tokens x2 (~33 wasted): Always run the full test suite before committing, and never push directly to the…
+  ~33 tokens x2 (~33 wasted): Always run the full test suite before committing…
     - AGENTS.md
     - CLAUDE.md
-
-Suggestions:
-  - 1 paragraph(s) are duplicated across files (~33 wasted tokens). Keep one copy and reference it from the others.
-  - MCP numbers above are config text only. Real tool schemas usually cost far more; disable servers you do not use in this project.
 ```
 
-A shared file like `AGENTS.md` is listed once but charged to every agent
-that reads it, because each agent pays for it in its own context.
+`AGENTS.md` 这类共享文件只列一次，但会计入每个读它的 agent——因为每个 agent 都在自己的上下文里为它付费。
 
-## What it scans
+### 扫什么
 
-| Agent | Project files | Global files |
+| Agent | 项目文件 | 全局文件 |
 |---|---|---|
-| Claude Code | `CLAUDE.md`, `.claude/CLAUDE.md`, `.claude/skills/*/SKILL.md`, `.claude/agents/*.md`, `.mcp.json` | `~/.claude/CLAUDE.md`, `~/.claude/skills/`, `~/.claude/agents/`, `~/.claude.json` |
-| Codex | `AGENTS.md` | `~/.codex/AGENTS.md`, `~/.codex/config.toml` (MCP sections) |
-| Cursor | `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc` | — |
-| Gemini CLI | `GEMINI.md` | `~/.gemini/GEMINI.md`, `~/.gemini/settings.json` |
+| Claude Code | `CLAUDE.md`、`.claude/CLAUDE.md`、`.claude/skills/*/SKILL.md`、`.claude/agents/*.md`、`.mcp.json` | `~/.claude/CLAUDE.md`、`~/.claude/skills/`、`~/.claude/agents/`、`~/.claude.json` |
+| Codex | `AGENTS.md` | `~/.codex/AGENTS.md`、`~/.codex/config.toml`（MCP 段） |
+| Cursor | `AGENTS.md`、`.cursorrules`、`.cursor/rules/*.mdc` | — |
+| Gemini CLI | `GEMINI.md` | `~/.gemini/GEMINI.md`、`~/.gemini/settings.json` |
 
-For skills and subagents only the `name` + `description` frontmatter
-counts as resident; the body loads on demand and is reported separately.
+技能和子 agent 只统计 `name` + `description` 为常驻开销，正文按需加载、单独标注。另外会检测指令文件之间逐字重复的段落——同一条规则付两次钱，是很常见的浪费。
 
-It also flags paragraphs that are duplicated verbatim across instruction
-files — a common way to pay twice for the same rule.
+### 估算方法
 
-## How the estimate works
+无分词器、无网络、无依赖。启发式规则：CJK 字符约 0.7 token/字，其余字符约 1 token/4 字符。与真实分词器相比误差约 ±20%。这个工具的意义是文件之间互相比较、盯住总量变化，不是精确计费。
 
-No tokenizer, no network, no dependencies. The heuristic:
+### 已知限制
 
-- CJK characters: ~0.7 tokens each
-- everything else: ~1 token per 4 characters
+- 是估算不是精确计数，各 agent 的分词器也不同。
+- MCP 开销是下限：只统计配置文本。真正的开销是工具 schema，不启动 server 无法离线测量，实际通常大得多。
+- 带 `globs:` 的 Cursor 规则只对匹配文件生效，ctxdiet 按常驻统计。
+- 子目录里的嵌套指令文件暂未扫描。
 
-Expect roughly ±20% versus a real tokenizer. Code full of punctuation
-runs higher; plain English prose runs lower. The point is comparing files
-against each other and watching the total over time, not exact billing.
-
-## Known limitations
-
-- Estimates, not exact token counts. Different agents use different
-  tokenizers anyway.
-- MCP cost is a lower bound: only the config text is counted. The real
-  cost is the tool schemas, which can't be measured offline without
-  starting each server. In practice schemas usually cost far more than
-  the config text.
-- Cursor rules with `globs:` frontmatter only apply to matching files;
-  ctxdiet counts them as always-on.
-- Nested instruction files in subdirectories (e.g. `packages/foo/CLAUDE.md`)
-  are not scanned yet.
-
-## CI gate
+### CI 门禁
 
 ```yaml
 - run: pip install git+https://github.com/xswya/ctxdiet
 - run: ctxdiet --no-home --budget 8000
 ```
 
-## Development
+---
+
+## English
+
+Every coding agent loads your instruction files, rules, skill descriptions and MCP config into context at the start of every session. It adds up quietly: one heavy user measured roughly 43k tokens of fixed overhead per message (their setup, your mileage will vary). Most people have no idea what their number is, because the files are scattered across four different tools' config formats.
+
+ctxdiet is a small, zero-dependency CLI that scans the config surface of **Claude Code, Codex, Cursor and Gemini CLI**, estimates the resident token cost of each file, and tells you the total per agent. It can also act as a CI gate so your CLAUDE.md doesn't grow back.
+
+### Quick start
+
+```bash
+pipx install git+https://github.com/xswya/ctxdiet
+
+# or no install at all — stdlib only
+git clone https://github.com/xswya/ctxdiet
+cd ctxdiet && python -m ctxdiet /path/to/your/project
+```
+
+```bash
+ctxdiet                 # scan current directory + global config in ~
+ctxdiet --no-home       # project files only
+ctxdiet --budget 8000   # exit 1 if any agent is over 8k resident tokens
+ctxdiet --json          # machine-readable output
+ctxdiet --svg report.svg
+```
+
+Shared files like `AGENTS.md` are listed once but charged to every agent that reads them — each agent pays for it in its own context. Skills and sub-agents count only their `name` + `description` as resident; bodies load on demand and are noted separately. Verbatim duplicated paragraphs across instruction files are flagged too.
+
+### How the estimate works
+
+No tokenizer, no network, no dependencies. CJK characters ≈ 0.7 token each, everything else ≈ 1 token per 4 characters. Expect roughly ±20% versus a real tokenizer. The point is comparing files against each other and watching the total, not exact billing.
+
+### Limitations
+
+- Estimates, not exact counts; each agent tokenizes differently anyway.
+- MCP numbers are a lower bound: config text only. Real tool schemas usually cost far more and can't be measured offline without starting the server.
+- Cursor rules with `globs:` only apply to matching files; ctxdiet counts them as resident.
+- Nested instruction files in subdirectories are not scanned yet.
+
+### CI gate
+
+```yaml
+- run: pip install git+https://github.com/xswya/ctxdiet
+- run: ctxdiet --no-home --budget 8000
+```
+
+---
+
+## 开发 / Development
 
 ```bash
 python -m unittest discover -s tests
 ```
 
-Python 3.10+, standard library only.
+Python 3.10+，仅标准库。/ Python 3.10+, standard library only.
 
 ## License
 
-MIT
+[MIT](LICENSE)

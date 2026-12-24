@@ -1,6 +1,21 @@
+<div align="center">
+
 # ctxdiet
 
+**你还没打字，agent 的上下文已经被你的配置吃掉多少？**
+
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Zero dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)](pyproject.toml)
+[![Stars](https://img.shields.io/github/stars/xswya/ctxdiet?style=social)](https://github.com/xswya/ctxdiet)
+
 [English](README.md) | [中文](README.zh-CN.md)
+
+<img src="demo-report.svg" alt="ctxdiet 报告卡" width="640">
+
+</div>
+
+---
 
 你还没打字，agent 的上下文已经被你的配置吃掉多少？
 
