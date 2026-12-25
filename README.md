@@ -83,10 +83,10 @@ Duplicated paragraphs:
 
 | Agent | 项目文件 | 全局文件 |
 |---|---|---|
-| Claude Code | `CLAUDE.md`、`.claude/CLAUDE.md`、`.claude/skills/*/SKILL.md`、`.claude/agents/*.md`、`.mcp.json` | `~/.claude/CLAUDE.md`、`~/.claude/skills/`、`~/.claude/agents/`、`~/.claude.json` |
-| Codex | `AGENTS.md` | `~/.codex/AGENTS.md`、`~/.codex/config.toml`（MCP 段） |
-| Cursor | `AGENTS.md`、`.cursorrules`、`.cursor/rules/*.mdc` | — |
-| Gemini CLI | `GEMINI.md` | `~/.gemini/GEMINI.md`、`~/.gemini/settings.json` |
+| Claude Code | `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules/**/*.md`、`.claude/skills/*/SKILL.md`、`.claude/agents/*.md`、`.mcp.json`，及 `@path` 导入（递归 4 层） | `~/.claude/CLAUDE.md`、`~/.claude/rules/`、`~/.claude/skills/`、`~/.claude/agents/`、`~/.claude.json` |
+| Codex | `AGENTS.md`（`AGENTS.override.md` 存在时以它为准）、`.agents/skills/`、`.codex/config.toml`（MCP 段） | `~/.codex/AGENTS.md`（或 override）、`~/.codex/config.toml`、`~/.agents/skills/`、`~/.codex/skills/` |
+| Cursor | `AGENTS.md`、`.cursorrules`、`.cursor/rules/**/*.mdc`、`.agents/skills/`、`.cursor/skills/`、`.cursor/mcp.json` | `~/.cursor/skills/`、`~/.cursor/mcp.json` |
+| Gemini CLI | `GEMINI.md`（含 `@path` 导入）、`.gemini/settings.json`（MCP） | `~/.gemini/GEMINI.md`、`~/.gemini/settings.json` |
 
 技能和子 agent 只统计 `name` + `description` 为常驻开销，正文按需加载、单独标注。另外会检测指令文件之间逐字重复的段落——同一条规则付两次钱，是很常见的浪费。
 
@@ -98,7 +98,8 @@ Duplicated paragraphs:
 
 - 是估算不是精确计数，各 agent 的分词器也不同。
 - MCP 开销是下限：只统计配置文本。真正的开销是工具 schema，不启动 server 无法离线测量，实际通常大得多。
-- 带 `globs:` 的 Cursor 规则只对匹配文件生效，ctxdiet 按常驻统计。
+- 带 `globs:` 的 Cursor 规则和带 `paths:` 的 Claude 规则只对匹配文件生效，ctxdiet 按按需加载统计、不计入常驻总量。
+- `@path` 导入只跟随解析后仍在项目或 home 目录内的文件；指向外面的导入会报警告且不计数（避免扫陌生仓库时读到项目外文件）。
 - 子目录里的嵌套指令文件暂未扫描。
 
 ### CI 门禁
@@ -144,7 +145,8 @@ No tokenizer, no network, no dependencies. CJK characters ≈ 0.7 token each, ev
 
 - Estimates, not exact counts; each agent tokenizes differently anyway.
 - MCP numbers are a lower bound: config text only. Real tool schemas usually cost far more and can't be measured offline without starting the server.
-- Cursor rules with `globs:` only apply to matching files; ctxdiet counts them as resident.
+- Cursor rules with `globs:` and Claude rules with `paths:` only apply to matching files; ctxdiet reports them as on-demand, not resident.
+- `@path` imports are followed only when they resolve inside the scanned project or home; imports pointing outside are warned about and not counted, so scanning an unfamiliar repo never reads files outside it.
 - Nested instruction files in subdirectories are not scanned yet.
 
 ### CI gate

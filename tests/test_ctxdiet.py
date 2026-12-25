@@ -181,3 +181,73 @@ class TestCli(FixtureMixin, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestScanV02(FixtureMixin, unittest.TestCase):
+    def test_claude_local_and_rules(self) -> None:
+        write(self.project / "CLAUDE.local.md", "Local notes. " * 20)
+        write(self.project / ".claude" / "rules" / "style.md", "Always rule. " * 20)
+        write(
+            self.project / ".claude" / "rules" / "api.md",
+            "---\npaths:\n  - \"src/api/**\"\n---\n" + "Scoped rule. " * 50,
+        )
+        result = scan(self.project, self.home)
+        by_path = {i.path: i for i in result.items}
+        self.assertGreater(by_path["CLAUDE.local.md"].tokens, 0)
+        self.assertGreater(by_path[".claude/rules/style.md"].tokens, 0)
+        scoped = by_path[".claude/rules/api.md"]
+        self.assertEqual(scoped.tokens, 0)  # not resident
+        self.assertGreater(scoped.on_demand_tokens, 0)
+
+    def test_imports_followed_and_code_spans_ignored(self) -> None:
+        write(self.project / "docs" / "conventions.md", "Imported text. " * 30)
+        write(
+            self.project / "CLAUDE.md",
+            "# P\n\n@docs/conventions.md\n\n`@docs/ignored.md`\n\n"
+            "```\n@docs/also-ignored.md\n```\n",
+        )
+        result = scan(self.project, self.home)
+        imports = [i for i in result.items if i.kind == "import"]
+        self.assertEqual([i.path for i in imports], ["docs/conventions.md"])
+        self.assertGreater(imports[0].tokens, 0)
+        self.assertFalse(any("ignored" in w for w in result.warnings))
+
+    def test_import_outside_roots_not_followed(self) -> None:
+        outside = Path(self._tmp.name) / "secret.md"
+        write(outside, "SECRET PARAGRAPH " * 10)
+        write(self.project / "CLAUDE.md", f"# P\n\n@{outside}\n")
+        result = scan(self.project, self.home)
+        self.assertFalse(any(i.kind == "import" for i in result.items))
+        self.assertTrue(any("outside" in w for w in result.warnings))
+
+    def test_agents_override_replaces_for_codex_only(self) -> None:
+        write(self.project / "AGENTS.override.md", "Override. " * 20)
+        result = scan(self.project, self.home)
+        by_path = {i.path: i for i in result.items}
+        self.assertEqual(set(by_path["AGENTS.md"].agents), {CURSOR})
+        self.assertEqual(set(by_path["AGENTS.override.md"].agents), {CODEX})
+
+    def test_cursor_globs_rule_is_on_demand(self) -> None:
+        write(
+            self.project / ".cursor" / "rules" / "ts.mdc",
+            "---\nglobs: [\"**/*.ts\"]\nalwaysApply: false\n---\n" + "TS rule. " * 50,
+        )
+        result = scan(self.project, self.home)
+        rule = next(i for i in result.items if i.path.endswith("ts.mdc"))
+        self.assertEqual(rule.tokens, 0)
+        self.assertGreater(rule.on_demand_tokens, 0)
+
+    def test_more_mcp_and_skills_surfaces(self) -> None:
+        write(self.project / ".cursor" / "mcp.json",
+              json.dumps({"mcpServers": {"a": {"command": "x"}}}))
+        write(self.project / ".gemini" / "settings.json",
+              json.dumps({"mcpServers": {"b": {"command": "y"}}}))
+        write(self.project / ".codex" / "config.toml",
+              '[mcp_servers.docs]\ncommand = "docs"\n')
+        write(self.project / ".agents" / "skills" / "ship" / "SKILL.md",
+              "---\nname: ship\ndescription: Ship it.\n---\nBody.\n")
+        result = scan(self.project, self.home)
+        mcp_agents = {a for i in result.items if i.kind == "mcp" for a in i.agents}
+        self.assertEqual(mcp_agents, {CLAUDE, CODEX, CURSOR, GEMINI})
+        skill = next(i for i in result.items if "ship" in i.path)
+        self.assertEqual(set(skill.agents), {CODEX, CURSOR})

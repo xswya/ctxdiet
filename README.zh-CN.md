@@ -102,10 +102,10 @@ Suggestions:
 
 | Agent | 项目文件 | 全局文件 |
 |---|---|---|
-| Claude Code | `CLAUDE.md`、`.claude/CLAUDE.md`、`.claude/skills/*/SKILL.md`、`.claude/agents/*.md`、`.mcp.json` | `~/.claude/CLAUDE.md`、`~/.claude/skills/`、`~/.claude/agents/`、`~/.claude.json` |
-| Codex | `AGENTS.md` | `~/.codex/AGENTS.md`、`~/.codex/config.toml`（MCP 段） |
-| Cursor | `AGENTS.md`、`.cursorrules`、`.cursor/rules/*.mdc` | — |
-| Gemini CLI | `GEMINI.md` | `~/.gemini/GEMINI.md`、`~/.gemini/settings.json` |
+| Claude Code | `CLAUDE.md`、`CLAUDE.local.md`、`.claude/CLAUDE.md`、`.claude/rules/**/*.md`、`.claude/skills/*/SKILL.md`、`.claude/agents/*.md`、`.mcp.json`，及 `@path` 导入（递归 4 层） | `~/.claude/CLAUDE.md`、`~/.claude/rules/`、`~/.claude/skills/`、`~/.claude/agents/`、`~/.claude.json` |
+| Codex | `AGENTS.md`（`AGENTS.override.md` 存在时以它为准）、`.agents/skills/`、`.codex/config.toml`（MCP 段） | `~/.codex/AGENTS.md`（或 override）、`~/.codex/config.toml`、`~/.agents/skills/`、`~/.codex/skills/` |
+| Cursor | `AGENTS.md`、`.cursorrules`、`.cursor/rules/**/*.mdc`、`.agents/skills/`、`.cursor/skills/`、`.cursor/mcp.json` | `~/.cursor/skills/`、`~/.cursor/mcp.json` |
+| Gemini CLI | `GEMINI.md`（含 `@path` 导入）、`.gemini/settings.json`（MCP） | `~/.gemini/GEMINI.md`、`~/.gemini/settings.json` |
 
 技能和子 agent 只统计 `name` + `description` frontmatter 为常驻开销；
 正文按需加载，单独标注。
@@ -128,8 +128,10 @@ Suggestions:
 - 是估算不是精确计数，何况各 agent 的分词器也不同。
 - MCP 开销是下限：只统计配置文本。真正的开销是工具 schema，不启动
   server 无法离线测量，实际通常比配置文本大得多。
-- 带 `globs:` frontmatter 的 Cursor 规则只对匹配文件生效，ctxdiet
-  按常驻统计。
+- 带 `globs:` 的 Cursor 规则和带 `paths:` 的 Claude 规则只对匹配文件
+  生效，ctxdiet 按按需加载统计、不计入常驻总量。
+- `@path` 导入只跟随解析后仍在项目或 home 目录内的文件；指向外面
+  的导入会报警告且不计数，避免扫陌生仓库时读到项目外文件。
 - 子目录里的嵌套指令文件（如 `packages/foo/CLAUDE.md`）暂未扫描。
 
 ## CI 门禁

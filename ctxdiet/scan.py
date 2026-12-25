@@ -116,6 +116,28 @@ def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     return fields, body
 
 
+_IMPORT_RE = re.compile(r"(?<![\w`])@((?:~/|/|\./|\.\./)?[\w./~-]+\.[A-Za-z0-9]+)")
+
+
+def _extract_imports(text: str) -> list[str]:
+    """@path imports, skipping fenced code blocks and inline code spans
+    (both stay literal in Claude Code / Gemini CLI)."""
+    kept: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            kept.append(re.sub(r"`[^`]*`", "", line))
+    seen: list[str] = []
+    for match in _IMPORT_RE.finditer("\n".join(kept)):
+        target = match.group(1).rstrip(".")
+        if target not in seen:
+            seen.append(target)
+    return seen
+
+
 class _Scanner:
     def __init__(self, project: Path, home: Path | None) -> None:
         self.project = project
@@ -143,17 +165,119 @@ class _Scanner:
         kind: str,
         agents: tuple[str, ...],
         note: str = "",
+    ) -> str | None:
+        if not path.is_file() or not self._claim(path):
+            return None
+        text = _read(path, self.result.warnings)
+        if text is None:
+            return None
+        display = _display(path, self.home, self.project)
+        self._texts[display] = text
+        self.result.items.append(
+            Item(display, kind, agents, estimate_tokens(text), note)
+        )
+        return text
+
+    def add_instruction_file(
+        self, path: Path, agents: tuple[str, ...], follow_imports: bool = False
     ) -> None:
+        """Instruction file; Claude/Gemini @imports expand at launch, so
+        imported files are resident too and counted as their own items."""
+        text = self.add_file(path, "instructions", agents)
+        if text is not None and follow_imports:
+            self._follow_imports(path, text, agents, depth=1)
+
+    def _follow_imports(
+        self, source: Path, text: str, agents: tuple[str, ...], depth: int
+    ) -> None:
+        if depth > 4:  # Claude Code caps import nesting at four hops
+            return
+        for target in _extract_imports(text):
+            if target.startswith("~/"):
+                if self.home is None:
+                    continue
+                candidate = self.home / target[2:]
+            elif target.startswith("/"):
+                candidate = Path(target)
+            else:
+                candidate = source.parent / target
+            try:
+                resolved = candidate.resolve()
+            except OSError:
+                continue
+            # Never read outside the scanned roots: a cloned repo's
+            # CLAUDE.md could otherwise point at ~/.ssh or /etc and the
+            # duplicate-paragraph preview would echo its contents back.
+            roots = [self.project.resolve()]
+            if self.home is not None:
+                roots.append(self.home.resolve())
+            if not any(resolved == r or r in resolved.parents for r in roots):
+                self.result.warnings.append(
+                    f"{_display(source, self.home, self.project)}: import "
+                    f"{target} resolves outside the scanned project/home; "
+                    "not followed (its real cost is not counted)"
+                )
+                continue
+            if not resolved.is_file():
+                self.result.warnings.append(
+                    f"{_display(source, self.home, self.project)}: import "
+                    f"{target} not found"
+                )
+                continue
+            imported = self.add_file(
+                resolved,
+                "import",
+                agents,
+                note=f"imported by {_display(source, self.home, self.project)}",
+            )
+            if imported is not None:
+                self._follow_imports(resolved, imported, agents, depth + 1)
+
+    def add_rule_file(self, path: Path, agents: tuple[str, ...]) -> None:
+        """Claude .claude/rules/*.md and Cursor .cursor/rules/*.mdc.
+
+        Unconditional rules are resident. Path-scoped rules (Claude
+        ``paths:`` / Cursor ``globs:``) load only for matching files, so
+        they are reported as on-demand, not resident. A Cursor rule with
+        only a description is agent-requested: the description is
+        resident, the body is not.
+        """
         if not path.is_file() or not self._claim(path):
             return
         text = _read(path, self.result.warnings)
         if text is None:
             return
         display = _display(path, self.home, self.project)
-        self._texts[display] = text
-        self.result.items.append(
-            Item(display, kind, agents, estimate_tokens(text), note)
-        )
+        fields, body = parse_frontmatter(text)
+        scoped = bool(fields.get("paths") or fields.get("globs"))
+        always = fields.get("alwaysApply", "").lower() == "true"
+        if scoped and not always:
+            self.result.items.append(
+                Item(
+                    display, "rules", agents, 0,
+                    note="path-scoped; loads only for matching files",
+                    on_demand_tokens=estimate_tokens(body),
+                )
+            )
+        elif (
+            path.suffix == ".mdc"
+            and fields.get("description")
+            and not always
+            and fields.get("alwaysApply", "").lower() == "false"
+        ):
+            self.result.items.append(
+                Item(
+                    display, "rules", agents,
+                    estimate_tokens(fields["description"]),
+                    note="agent-requested; description only is resident",
+                    on_demand_tokens=estimate_tokens(body),
+                )
+            )
+        else:
+            self._texts[display] = text
+            self.result.items.append(
+                Item(display, "rules", agents, estimate_tokens(text))
+            )
 
     def add_frontmatter_file(
         self, path: Path, kind: str, agents: tuple[str, ...]
@@ -255,44 +379,92 @@ class _Scanner:
     def run(self) -> ScanResult:
         p, home = self.project, self.home
 
-        # Instruction files. AGENTS.md is read by several agents; it is
-        # listed once and charged to each agent that reads it.
-        self.add_file(p / "CLAUDE.md", "instructions", (CLAUDE,))
-        self.add_file(p / ".claude" / "CLAUDE.md", "instructions", (CLAUDE,))
-        self.add_file(p / "AGENTS.md", "instructions", (CODEX, CURSOR))
-        self.add_file(p / "GEMINI.md", "instructions", (GEMINI,))
+        # Claude Code: CLAUDE.md + CLAUDE.local.md, @imports expanded.
+        self.add_instruction_file(p / "CLAUDE.md", (CLAUDE,), follow_imports=True)
+        self.add_instruction_file(
+            p / ".claude" / "CLAUDE.md", (CLAUDE,), follow_imports=True
+        )
+        self.add_instruction_file(
+            p / "CLAUDE.local.md", (CLAUDE,), follow_imports=True
+        )
+        self._scan_rules(p / ".claude" / "rules", "*.md", (CLAUDE,))
+
+        # AGENTS.md is shared; AGENTS.override.md replaces it for Codex
+        # only (Cursor still reads AGENTS.md), so charge accordingly.
+        override = p / "AGENTS.override.md"
+        if override.is_file() and override.stat().st_size > 0:
+            self.add_file(p / "AGENTS.md", "instructions", (CURSOR,))
+            self.add_file(
+                override, "instructions", (CODEX,),
+                note="replaces AGENTS.md for Codex",
+            )
+        else:
+            self.add_file(p / "AGENTS.md", "instructions", (CODEX, CURSOR))
+
+        self.add_instruction_file(p / "GEMINI.md", (GEMINI,), follow_imports=True)
         self.add_file(p / ".cursorrules", "rules", (CURSOR,))
-        rules_dir = p / ".cursor" / "rules"
-        if rules_dir.is_dir():
-            for rule in sorted(rules_dir.glob("*.mdc")):
-                self.add_file(rule, "rules", (CURSOR,))
+        self._scan_rules(p / ".cursor" / "rules", "*.mdc", (CURSOR,))
 
-        # Project skills / subagents (Claude Code layout).
-        self._scan_skills(p / ".claude" / "skills")
+        # Skills: Claude layout, the cross-agent .agents layout
+        # (Codex + Cursor), and Cursor's own layout.
+        self._scan_skills(p / ".claude" / "skills", (CLAUDE,))
         self._scan_subagents(p / ".claude" / "agents")
+        self._scan_skills(p / ".agents" / "skills", (CODEX, CURSOR))
+        self._scan_skills(p / ".cursor" / "skills", (CURSOR,))
 
-        # Project MCP config.
+        # Project MCP config, one file per agent.
         self.add_mcp_json(p / ".mcp.json", (CLAUDE,))
+        self.add_mcp_json(p / ".cursor" / "mcp.json", (CURSOR,))
+        self.add_mcp_json(p / ".gemini" / "settings.json", (GEMINI,))
+        self.add_codex_mcp_toml(p / ".codex" / "config.toml")
 
         if home is not None:
-            self.add_file(home / ".claude" / "CLAUDE.md", "instructions", (CLAUDE,))
-            self._scan_skills(home / ".claude" / "skills")
+            self.add_instruction_file(
+                home / ".claude" / "CLAUDE.md", (CLAUDE,), follow_imports=True
+            )
+            self._scan_rules(home / ".claude" / "rules", "*.md", (CLAUDE,))
+            self._scan_skills(home / ".claude" / "skills", (CLAUDE,))
             self._scan_subagents(home / ".claude" / "agents")
             self.add_mcp_json(home / ".claude.json", (CLAUDE,))
-            self.add_file(home / ".codex" / "AGENTS.md", "instructions", (CODEX,))
+
+            codex_override = home / ".codex" / "AGENTS.override.md"
+            if codex_override.is_file() and codex_override.stat().st_size > 0:
+                self.add_file(
+                    codex_override, "instructions", (CODEX,),
+                    note="replaces ~/.codex/AGENTS.md for Codex",
+                )
+            else:
+                self.add_file(home / ".codex" / "AGENTS.md", "instructions", (CODEX,))
             self.add_codex_mcp_toml(home / ".codex" / "config.toml")
-            self.add_file(home / ".gemini" / "GEMINI.md", "instructions", (GEMINI,))
+            self._scan_skills(home / ".agents" / "skills", (CODEX, CURSOR))
+            self._scan_skills(home / ".codex" / "skills", (CODEX,))
+            self._scan_skills(home / ".cursor" / "skills", (CURSOR,))
+            self.add_mcp_json(home / ".cursor" / "mcp.json", (CURSOR,))
+
+            self.add_instruction_file(
+                home / ".gemini" / "GEMINI.md", (GEMINI,), follow_imports=True
+            )
             self.add_mcp_json(home / ".gemini" / "settings.json", (GEMINI,))
 
         self.result.items.sort(key=lambda item: item.tokens, reverse=True)
         self.result.duplicates = self._find_duplicates()
         return self.result
 
-    def _scan_skills(self, skills_dir: Path) -> None:
+    def _scan_rules(
+        self, rules_dir: Path, pattern: str, agents: tuple[str, ...]
+    ) -> None:
+        if not rules_dir.is_dir():
+            return
+        for rule in sorted(rules_dir.rglob(pattern)):
+            self.add_rule_file(rule, agents)
+
+    def _scan_skills(
+        self, skills_dir: Path, agents: tuple[str, ...] = (CLAUDE,)
+    ) -> None:
         if not skills_dir.is_dir():
             return
         for skill in sorted(skills_dir.glob("*/SKILL.md")):
-            self.add_frontmatter_file(skill, "skill", (CLAUDE,))
+            self.add_frontmatter_file(skill, "skill", agents)
 
     def _scan_subagents(self, agents_dir: Path) -> None:
         if not agents_dir.is_dir():
